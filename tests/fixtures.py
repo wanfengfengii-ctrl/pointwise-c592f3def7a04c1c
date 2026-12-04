@@ -46,13 +46,22 @@ class Festival:
         self.directory = Path(directory)
         self.web = None
         self.mobile = None
+        self.backup = None
 
     def start(self, defaults=DEFAULT_SAMPLE):
         if self.mobile is None:
-            self.mobile = RunningServer(serve_mobile(self.directory / 'mobile.sqlite3'))
+            self.mobile = RunningServer(serve_mobile(self.directory / 'mobile.sqlite3', station_id='A'))
+        if self.backup is None:
+            self.backup = RunningServer(serve_mobile(self.directory / 'backup.sqlite3', station_id='B'))
+        stations = {'A': self.mobile.server.url, 'B': self.backup.server.url}
         if self.web is None:
-            self.web = RunningServer(serve_web(self.directory / 'web.sqlite3', mobile_url=self.mobile.server.url, defaults=defaults))
+            self.web = RunningServer(serve_web(self.directory / 'web.sqlite3',
+                                               mobile_url=self.mobile.server.url, defaults=defaults,
+                                               stations=stations))
         self.mobile.server.peer = self.web.server.url
+        self.backup.server.peer = self.web.server.url
+        self.web.server.peer = self.mobile.server.url
+        self.web.server.stations = stations
 
     def stop_web(self):
         if self.web is not None:
@@ -60,16 +69,42 @@ class Festival:
             self.web = None
             if self.mobile is not None:
                 self.mobile.server.peer = None
+            if self.backup is not None:
+                self.backup.server.peer = None
+
+    def stop_stand(self, side):
+        stand = getattr(self, side)
+        if stand is not None:
+            stand.stop()
+            setattr(self, side, None)
+            if self.web is not None:
+                self.web.server.stations = {
+                    name: url for name, url in self.web.server.stations.items() if name != side}
 
     def stop(self):
         self.stop_web()
-        if self.mobile is not None:
-            self.mobile.stop()
-            self.mobile = None
+        self.stop_stand('mobile')
+        self.stop_stand('backup')
 
     def reopen(self, defaults=DEFAULT_SAMPLE):
-        self.stop()
+        # Restart the services against the same database files so committed
+        # facts survive; only the listening processes come back fresh.
+        self.stop_web()
+        self.stop_stand('mobile')
+        self.stop_stand('backup')
         self.start(defaults)
+
+    def reset_stand(self, side, station_id=None):
+        """Restart one stand with an empty database, discarding local facts."""
+        self.stop_stand(side)
+        database = self.directory / (side + '.sqlite3')
+        database.unlink(missing_ok=True)
+        if station_id is None:
+            station_id = 'A' if side == 'mobile' else 'B'
+        setattr(self, side, RunningServer(serve_mobile(database, station_id=station_id)))
+        getattr(self, side).server.peer = self.web.server.url if self.web is not None else None
+        if self.web is not None:
+            self.web.server.stations[station_id] = getattr(self, side).server.url
 
     def request(self, side, path, **payload):
         return post_json(getattr(self, side).server.url, path, payload)

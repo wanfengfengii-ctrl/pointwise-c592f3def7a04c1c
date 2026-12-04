@@ -51,8 +51,8 @@ class MobileStore:
             raise Problem(409, 'permit_not_playable')
         return terminal
 
-    def commit_unused(self, permit):
-        terminal = unused_outcome(permit)
+    def commit_unused(self, permit, station=None, handoff_id=None):
+        terminal = unused_outcome(permit, station, handoff_id)
         cursor = self.db.execute('''INSERT INTO mobile_records (session, permit_id, permit, phase, terminal)
             VALUES (?, ?, ?, 'unused', ?)
             ON CONFLICT (session, permit_id) DO UPDATE SET phase = 'unused', terminal = excluded.terminal

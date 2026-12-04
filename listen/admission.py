@@ -1,3 +1,4 @@
+from handoff.store import HandoffStore
 from listen.local_store import MobileStore
 from service_support import Problem, canonical, identifier, write_transaction
 
@@ -9,9 +10,13 @@ def validate_pickup(permit, proof, original):
         raise Problem(409, 'pickup_binding_conflict')
 
 
-def pickup(store: MobileStore, permit, proof, lookup):
+def pickup(store: MobileStore, permit, proof, lookup, station=None):
     session = identifier(permit.get('session'), 'session')
     permit_id = identifier(permit.get('permit_id'), 'permit_id')
+    if station is not None and station != 'A':
+        handoff = HandoffStore(store.db).read_by_permit(session, permit_id)
+        if handoff is None or handoff.state != 'picked' or handoff.origin_station == station:
+            raise Problem(409, 'ordinary_pickup_unavailable')
     existing = store.read_record(session, permit_id)
     original = lookup(session, permit_id) if existing is None else None
     with write_transaction(store.db):

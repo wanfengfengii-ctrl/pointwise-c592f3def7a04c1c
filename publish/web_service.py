@@ -19,6 +19,38 @@ from service_support import (JsonHandler, LocalServer, Problem, canonical, ident
 
 
 class WebRequestHandler(JsonHandler):
+    def _station_url(self, station):
+        if station is not None:
+            url = self.server.stations.get(station)
+            if url is None:
+                raise Problem(503, 'peer_unavailable')
+            return url
+        return self.server.peer
+
+    def _verify_outcome(self, session, permit_id, station, outcome):
+        payload = {'session': session, 'permit_id': permit_id}
+        order = (station,) if station is not None else ('A', 'B')
+        not_found = False
+        for candidate in order:
+            url = self.server.stations.get(candidate)
+            if url is None:
+                continue
+            try:
+                authoritative = post_json(url, '/outcome', payload)
+            except Problem as exc:
+                if exc.status == 404:
+                    # This stand does not hold the permit; try the other one.
+                    not_found = True
+                    continue
+                raise
+            if authoritative.get('status') in ('played', 'unused'):
+                return authoritative
+            # A pending answer cannot verify a claimed terminal outcome.
+            raise Problem(409, 'unverified_outcome')
+        if not_found and station is not None:
+            raise Problem(409, 'unverified_outcome')
+        raise Problem(503, 'peer_unavailable')
+
     def dispatch(self, path, data):
         if path == '/mobile-outcome':
             return self._mobile_outcome(data)
@@ -34,8 +66,11 @@ class WebRequestHandler(JsonHandler):
         if permit.get('session') != session:
             raise Problem(409, 'receipt_session_conflict')
         permit_id = identifier(permit.get('permit_id'), 'permit_id')
-        # Resolve the remote fact before taking a local write lock.
-        authoritative = post_json(self.server.peer, '/outcome', {'session': session, 'permit_id': permit_id})
+        station = data.get('station')
+        if station is not None:
+            identifier(station, 'station')
+        # Resolve the remote fact at the stand that actually holds the permit.
+        authoritative = self._verify_outcome(session, permit_id, station, outcome)
         if authoritative.get('status') not in ('played', 'unused') or canonical(outcome) != canonical(authoritative):
             raise Problem(409, 'unverified_outcome')
         with closing(open_database(self.server.database)) as db:
@@ -85,12 +120,12 @@ class WebRequestHandler(JsonHandler):
                 raise Problem(404, 'route_not_found')
 
 
-def serve_web(database, port=0, mobile_url=None, defaults=DEFAULT_SAMPLE):
+def serve_web(database, port=0, mobile_url=None, defaults=DEFAULT_SAMPLE, stations=None):
     with closing(open_database(database)) as db:
         for store in (SessionStore, RevisionStore, ExcerptCatalog, IssueStore, BookStore):
             store.install(db)
         initialize_sessions(db, defaults)
-    return LocalServer(port, WebRequestHandler, database, mobile_url)
+    return LocalServer(port, WebRequestHandler, database, mobile_url, stations=stations)
 
 
 def main():
@@ -98,9 +133,13 @@ def main():
     parser.add_argument('--db', required=True)
     parser.add_argument('--port', type=int, default=8401)
     parser.add_argument('--mobile-url', default='http://127.0.0.1:8402')
+    parser.add_argument('--backup-url')
     parser.add_argument('--defaults', default=DEFAULT_SAMPLE)
     args = parser.parse_args()
-    with serve_web(args.db, args.port, args.mobile_url, args.defaults) as server:
+    stations = {'A': args.mobile_url}
+    if args.backup_url:
+        stations['B'] = args.backup_url
+    with serve_web(args.db, args.port, args.mobile_url, args.defaults, stations) as server:
         try:
             server.serve_forever()
         except KeyboardInterrupt:

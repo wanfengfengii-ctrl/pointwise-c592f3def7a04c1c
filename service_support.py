@@ -17,6 +17,11 @@ class Problem(Exception):
         self.code = code
 
 
+class PendingResult(Exception):
+    def response(self):
+        raise NotImplementedError
+
+
 def identifier(value, field):
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', value):
         raise Problem(400, 'invalid_' + field)
@@ -65,9 +70,11 @@ def loopback_url(value):
 
 
 class LocalServer(ThreadingHTTPServer):
-    def __init__(self, port, handler, database, peer=None):
+    def __init__(self, port, handler, database, peer=None, station_id=None, stations=None):
         self.database = database
         self.peer = loopback_url(peer) if peer is not None else None
+        self.station_id = station_id
+        self.stations = {} if stations is None else stations
         super().__init__(('127.0.0.1', port), handler)
 
     @property
@@ -90,6 +97,8 @@ class JsonHandler(BaseHTTPRequestHandler):
             payload = object_value(json.loads(raw), 'body')
             result = self.dispatch(self.path, payload)
             status, encoded = 200, canonical(result).encode('ascii')
+        except PendingResult as pending:
+            status, encoded = 202, canonical(pending.response()).encode('ascii')
         except Problem as exc:
             status, encoded = exc.status, canonical({'error': exc.code}).encode('ascii')
         except ValueError:

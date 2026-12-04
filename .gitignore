@@ -15,3 +15,9 @@ credentials.json
 *token*.json
 *.pem
 *.key
+
+# Local festival runtime databases and handoff journal
+*.sqlite3
+handoff-journal.json
+handoff-journal.json.lock
+.handoff-key

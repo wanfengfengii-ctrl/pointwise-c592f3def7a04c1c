@@ -32,3 +32,12 @@ B 沿用 `/play`、`/outcome`、`/settle` 和 `/report`，按原凭据号办理�
 `python3 -B check_project.py` 运行完整原回归。`python3 -B handoff_baseline.py demo` 用两个普通 V1 移动实例和一个发行实例展示原单、复制原件及先结清再复制的对照，打印实际请求结果并在断言失败时返回非零。`StandPair` 复用原夹具，`mobile` 是 A，`backup` 是 B。它可独立停站、重开临时库并通过原夹具丢弃已经提交的答复。
 
 `.pointwise-runtime.json` 是服务运行清单，`start` 启动环回服务，`GET /ready` 给出三台演练地址。`setup` 是启动前的命令数组列表，`start`、`verify` 和 `demo` 各是一条命令的参数数组。完成接领后，启动入口应能按公布的台站配置运行，核验与演示应执行实际请求并检查结果。原回归仍由原命令运行。
+
+## 落地说明
+
+- 两台移动台分别以 `--station-id A`（主台，默认）和 `--station-id B`（备用台）启动，各自使用独立 SQLite 库；发行端启动时通过台站表同时登记 A、B 的环回地址。
+- 撤交截止点全服务统一，由环境变量 `FESTIVAL_HANDOFF_CUTOFF` 公布，取值 `offer`（A 签出即截止）或 `pickup`（B 点收前可撤，默认）。`GET /ready` 与各移动台 `GET /config` 回带 `cancel_cutoff`。
+- 移交件含 HMAC-SHA256 `signature`，密钥按部署目录派生并在 A、B 间共享；改过的件验签失败（`handoff_signature_conflict`），串台件由 `origin_station` 与台站身份比对拒绝（`handoff_station_conflict`）。
+- 同一部署目录下的 `handoff-journal.json` 是两台共享的移交事实日志，原子替换写入。A 停机时 B 仍据日志点收；撤交先于点收成立时，迟到件返回 `handoff_cancelled`。本地 SQLite 行是各台镜像，重开后以日志为准。
+- 撤交流程的状态变更无法确证时返回 HTTP 202 与 `status: pending`，原请求号续办；成功操作按原参重投只领原结果。字段无效返 400，未知场次或本站未知件返 404，串台、失格、过截止撤交、已绑定号改参返 409。
+- B 的实播原执在原字段之外追加 `station: B` 与 `handoff_id`；A 的原执字段保持不变。发行端按上报的 `station` 向实际持有台核实终局，A 停机时改向 B 核实。新 `/book` 按原发行号只列一笔移动实播，可追实际台、移交号和原拍出处。
