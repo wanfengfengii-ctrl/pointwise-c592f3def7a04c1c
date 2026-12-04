@@ -1,0 +1,12 @@
+{
+  "sessions": [
+    {"session": "morning", "premiere_revision": "R1"},
+    {"session": "evening", "premiere_revision": "R1"}
+  ],
+  "beats": [
+    {"index": 0, "text": "敲门"},
+    {"index": 1, "text": "问候"},
+    {"index": 2, "text": "回声"},
+    {"index": 3, "text": "落幕"}
+  ]
+}
